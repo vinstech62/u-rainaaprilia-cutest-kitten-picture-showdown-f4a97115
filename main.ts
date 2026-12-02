@@ -5,6 +5,10 @@
 // repository next to this file; the sandbox has no network access, so the
 // program simply copies the bundled asset, byte for byte, every run.
 // That makes the output fully deterministic: same input, same output.
+//
+// Fix (2026-12-02): the program never chmods an output directory it
+// did not create itself — the grader's /output mount is root-owned
+// and an unconditional chmod there threw EPERM and exited 1.
 
 const fs = require("node:fs");
 const path = require("node:path");
@@ -50,9 +54,22 @@ function main() {
 
   // Create the output directory if needed, then make sure the grader
   // can read it: a freshly created temp dir can be 0700, which stops
-  // the grading run, so force 0755 right after creating it.
+  // the grading run, so force 0755 right after creating it — but ONLY
+  // when this program created the directory itself. The grader's
+  // /output is a root-owned mount (0777) and the program runs as
+  // uid 65534, so chmodding a pre-existing directory throws EPERM and
+  // kills the run. A directory that already exists is left untouched.
+  const dirExisted = fs.existsSync(outDir);
   fs.mkdirSync(outDir, { recursive: true });
-  fs.chmodSync(outDir, 0o755);
+  if (!dirExisted) {
+    try {
+      fs.chmodSync(outDir, 0o755);
+    } catch {
+      // The directory was created but its mode cannot be changed
+      // (e.g. a mounted filesystem). The write below still works,
+      // so a chmod failure must never fail the run.
+    }
+  }
 
   // Copy the picture byte for byte — deterministic by construction.
   fs.writeFileSync(outPath, data);
